@@ -53,7 +53,8 @@ namespace MilkFrog
         private int _nextLaughChannel;
 
         private readonly string[] _pianoPaths = new string[PianoNoteCount];
-        private readonly string[] _pianoAliases = new string[PianoNoteCount];
+        private readonly string[,] _pianoAliases = new string[PianoNoteCount, PolyVoices];
+        private readonly int[] _pianoNextVoice = new int[PianoNoteCount];
         private int _pendingPianoMask;
 
         private readonly ConcurrentQueue<int> _pendingTracks = new ConcurrentQueue<int>();
@@ -137,7 +138,10 @@ namespace MilkFrog
                     if (!string.IsNullOrEmpty(pianoPaths[n]) && File.Exists(pianoPaths[n]))
                     {
                         _pianoPaths[n] = pianoPaths[n];
-                        _pianoAliases[n] = prefix + "piano_" + n;
+                        for (int v = 0; v < PolyVoices; v++)
+                        {
+                            _pianoAliases[n, v] = prefix + "piano_" + n + "_" + v;
+                        }
                         hasMciTrack = true;
                     }
                 }
@@ -347,7 +351,7 @@ namespace MilkFrog
             StringBuilder sb = new StringBuilder(128);
             bool[,] opened = new bool[TrackCount, PolyVoices];
             bool[] laughOpened = new bool[LaughChannelCount];
-            bool[] pianoOpened = new bool[PianoNoteCount];
+            bool[,] pianoOpened = new bool[PianoNoteCount, PolyVoices];
 
             // Pre-open voice 0 of each track for instant first click; extra polyphony voices open lazily
             for (int i = 0; i < TrackCount; i++)
@@ -374,15 +378,15 @@ namespace MilkFrog
                 }
             }
 
-            // Pre-open all 8 piano notes on background thread for zero-latency chord playback
+            // Pre-open voice 0 of all 8 piano notes for zero-latency first strike; voices 1..3 open lazily
             for (int n = 0; n < PianoNoteCount; n++)
             {
                 if (_pianoPaths[n] != null)
                 {
-                    string openCmd = string.Format("open \"{0}\" type mpegvideo alias {1}", _pianoPaths[n], _pianoAliases[n]);
+                    string openCmd = string.Format("open \"{0}\" type mpegvideo alias {1}", _pianoPaths[n], _pianoAliases[n, 0]);
                     if (NativeMethods.mciSendString(openCmd, sb, sb.Capacity, IntPtr.Zero) == 0)
                     {
-                        pianoOpened[n] = true;
+                        pianoOpened[n, 0] = true;
                     }
                 }
             }
@@ -441,15 +445,30 @@ namespace MilkFrog
                         }
                     }
 
-                    // Process polyphonic piano notes
+                    // Process polyphonic piano notes (4-voice round-robin per key so repeated strikes ring out)
                     int pianoMask = Interlocked.Exchange(ref _pendingPianoMask, 0);
                     if (pianoMask != 0)
                     {
                         for (int n = 0; n < PianoNoteCount; n++)
                         {
-                            if ((pianoMask & (1 << n)) != 0 && pianoOpened[n])
+                            if ((pianoMask & (1 << n)) != 0 && _pianoPaths[n] != null)
                             {
-                                NativeMethods.mciSendString(string.Format("play {0} from 0", _pianoAliases[n]), sb, sb.Capacity, IntPtr.Zero);
+                                int v = _pianoNextVoice[n];
+                                _pianoNextVoice[n] = (v + 1) % PolyVoices;
+
+                                if (!pianoOpened[n, v])
+                                {
+                                    string openCmd = string.Format("open \"{0}\" type mpegvideo alias {1}", _pianoPaths[n], _pianoAliases[n, v]);
+                                    if (NativeMethods.mciSendString(openCmd, sb, sb.Capacity, IntPtr.Zero) == 0)
+                                    {
+                                        pianoOpened[n, v] = true;
+                                    }
+                                }
+
+                                if (pianoOpened[n, v])
+                                {
+                                    NativeMethods.mciSendString(string.Format("play {0} from 0", _pianoAliases[n, v]), sb, sb.Capacity, IntPtr.Zero);
+                                }
                             }
                         }
                     }
@@ -516,9 +535,12 @@ namespace MilkFrog
                 }
                 for (int n = 0; n < PianoNoteCount; n++)
                 {
-                    if (pianoOpened[n])
+                    for (int v = 0; v < PolyVoices; v++)
                     {
-                        NativeMethods.mciSendString(string.Format("close {0}", _pianoAliases[n]), sb, sb.Capacity, IntPtr.Zero);
+                        if (pianoOpened[n, v])
+                        {
+                            NativeMethods.mciSendString(string.Format("close {0}", _pianoAliases[n, v]), sb, sb.Capacity, IntPtr.Zero);
+                        }
                     }
                 }
             }
