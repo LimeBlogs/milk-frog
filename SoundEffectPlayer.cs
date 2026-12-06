@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -27,15 +28,20 @@ namespace MilkFrog
         // Track 11 = kskbl, Track 12 = zdjd, Track 13 = ao, Track 14 = gua
         // Laugh uses a dedicated 4-channel pool; Piano uses 8 polyphonic channels (C4..C5)
         private const int TrackCount = 15;
+        private const int TrackMokugyo = 0;
+        private const int TrackRing1 = 1;
         private const int TrackKskbl = 11;
         private const int TrackZdjd = 12;
         private const int TrackAo = 13;
         private const int TrackGua = 14;
         private const int LaughChannelCount = 4;
         private const int PianoNoteCount = 8;
+        private const int PolyVoices = 4;
 
         private readonly string[] _filePaths = new string[TrackCount];
-        private readonly string[] _mciAliases = new string[TrackCount];
+        private readonly string[,] _mciAliases = new string[TrackCount, PolyVoices];
+        private readonly int[] _voiceCounts = new int[TrackCount];
+        private readonly int[] _nextVoice = new int[TrackCount];
         private readonly bool[] _isWav = new bool[TrackCount];
         private readonly byte[][] _wavBuffers = new byte[TrackCount][];
         private readonly GCHandle[] _wavPins = new GCHandle[TrackCount];
@@ -50,10 +56,10 @@ namespace MilkFrog
         private readonly string[] _pianoAliases = new string[PianoNoteCount];
         private int _pendingPianoMask;
 
+        private readonly ConcurrentQueue<int> _pendingTracks = new ConcurrentQueue<int>();
         private readonly AutoResetEvent _playSignal;
         private readonly Thread _workerThread;
         private volatile bool _disposed;
-        private int _pendingTrackIndex = -1;
         private int _pendingStopAllLaughs = 0;
         private bool _muted;
 
@@ -155,7 +161,15 @@ namespace MilkFrog
                 else
                 {
                     _isWav[i] = false;
-                    _mciAliases[i] = prefix + i;
+                    // Short tap SFX get 4-voice polyphony so rapid clicks & multi-frog taps overlap naturally
+                    int voices = (i == TrackMokugyo || i == TrackRing1 || i == TrackAo || i == TrackGua)
+                        ? PolyVoices
+                        : 1;
+                    _voiceCounts[i] = voices;
+                    for (int v = 0; v < voices; v++)
+                    {
+                        _mciAliases[i, v] = prefix + i + "_" + v;
+                    }
                     hasMciTrack = true;
                 }
             }
@@ -319,7 +333,11 @@ namespace MilkFrog
             }
             else if (_playSignal != null)
             {
-                Interlocked.Exchange(ref _pendingTrackIndex, trackIndex);
+                // Cap queue depth so frantic clicking stays responsive without building lag
+                if (_pendingTracks.Count < 8)
+                {
+                    _pendingTracks.Enqueue(trackIndex);
+                }
                 _playSignal.Set();
             }
         }
@@ -327,21 +345,22 @@ namespace MilkFrog
         private void MciWorkerLoop()
         {
             StringBuilder sb = new StringBuilder(128);
-            bool[] opened = new bool[TrackCount];
+            bool[,] opened = new bool[TrackCount, PolyVoices];
             bool[] laughOpened = new bool[LaughChannelCount];
             bool[] pianoOpened = new bool[PianoNoteCount];
 
+            // Pre-open voice 0 of each track for instant first click; extra polyphony voices open lazily
             for (int i = 0; i < TrackCount; i++)
             {
-                if (_filePaths[i] == null || _isWav[i])
+                if (_filePaths[i] == null || _isWav[i] || _voiceCounts[i] <= 0)
                 {
                     continue;
                 }
 
-                string openCmd = string.Format("open \"{0}\" type mpegvideo alias {1}", _filePaths[i], _mciAliases[i]);
+                string openCmd = string.Format("open \"{0}\" type mpegvideo alias {1}", _filePaths[i], _mciAliases[i, 0]);
                 if (NativeMethods.mciSendString(openCmd, sb, sb.Capacity, IntPtr.Zero) == 0)
                 {
-                    opened[i] = true;
+                    opened[i, 0] = true;
                 }
             }
 
@@ -408,10 +427,10 @@ namespace MilkFrog
                             if (laughOpened[c])
                             {
                                 // Stop short tap voice clips on the triggering tap so they don't talk over laugh
-                                if (opened[TrackKskbl]) NativeMethods.mciSendString(string.Format("stop {0}", _mciAliases[TrackKskbl]), sb, sb.Capacity, IntPtr.Zero);
-                                if (opened[TrackZdjd]) NativeMethods.mciSendString(string.Format("stop {0}", _mciAliases[TrackZdjd]), sb, sb.Capacity, IntPtr.Zero);
-                                if (opened[TrackAo]) NativeMethods.mciSendString(string.Format("stop {0}", _mciAliases[TrackAo]), sb, sb.Capacity, IntPtr.Zero);
-                                if (opened[TrackGua]) NativeMethods.mciSendString(string.Format("stop {0}", _mciAliases[TrackGua]), sb, sb.Capacity, IntPtr.Zero);
+                                StopAllVoices(TrackKskbl, opened, sb);
+                                StopAllVoices(TrackZdjd, opened, sb);
+                                StopAllVoices(TrackAo, opened, sb);
+                                StopAllVoices(TrackGua, opened, sb);
 
                                 NativeMethods.mciSendString(string.Format("play {0} from 0", _laughAliases[c]), sb, sb.Capacity, IntPtr.Zero);
                             }
@@ -435,22 +454,43 @@ namespace MilkFrog
                         }
                     }
 
-                    // Process normal tap sound (does NOT interrupt any laughing frog's channel!)
-                    int idx = Interlocked.Exchange(ref _pendingTrackIndex, -1);
-                    if (idx >= 0 && idx < TrackCount && opened[idx])
+                    // Process queued tap sounds with round-robin polyphony (does NOT interrupt laugh channels!)
+                    int idx;
+                    while (_pendingTracks.TryDequeue(out idx))
                     {
-                        // Interrupt the paired voice line in "我真没胖" mode so voices don't overlap
-                        if (idx == TrackKskbl && opened[TrackZdjd])
+                        if (idx < 0 || idx >= TrackCount || _filePaths[idx] == null || _voiceCounts[idx] <= 0)
                         {
-                            NativeMethods.mciSendString(string.Format("stop {0}", _mciAliases[TrackZdjd]), sb, sb.Capacity, IntPtr.Zero);
-                        }
-                        else if (idx == TrackZdjd && opened[TrackKskbl])
-                        {
-                            NativeMethods.mciSendString(string.Format("stop {0}", _mciAliases[TrackKskbl]), sb, sb.Capacity, IntPtr.Zero);
+                            continue;
                         }
 
-                        string playCmd = string.Format("play {0} from 0", _mciAliases[idx]);
-                        NativeMethods.mciSendString(playCmd, sb, sb.Capacity, IntPtr.Zero);
+                        // Interrupt the paired voice line in "我真没胖" mode so voices don't babble over each other
+                        if (idx == TrackKskbl)
+                        {
+                            StopAllVoices(TrackZdjd, opened, sb);
+                        }
+                        else if (idx == TrackZdjd)
+                        {
+                            StopAllVoices(TrackKskbl, opened, sb);
+                        }
+
+                        int voiceCount = _voiceCounts[idx];
+                        int v = _nextVoice[idx];
+                        _nextVoice[idx] = (v + 1) % voiceCount;
+
+                        if (!opened[idx, v])
+                        {
+                            string openCmd = string.Format("open \"{0}\" type mpegvideo alias {1}", _filePaths[idx], _mciAliases[idx, v]);
+                            if (NativeMethods.mciSendString(openCmd, sb, sb.Capacity, IntPtr.Zero) == 0)
+                            {
+                                opened[idx, v] = true;
+                            }
+                        }
+
+                        if (opened[idx, v])
+                        {
+                            string playCmd = string.Format("play {0} from 0", _mciAliases[idx, v]);
+                            NativeMethods.mciSendString(playCmd, sb, sb.Capacity, IntPtr.Zero);
+                        }
                     }
                 }
             }
@@ -458,9 +498,13 @@ namespace MilkFrog
             {
                 for (int i = 0; i < TrackCount; i++)
                 {
-                    if (opened[i])
+                    int vc = _voiceCounts[i];
+                    for (int v = 0; v < vc; v++)
                     {
-                        NativeMethods.mciSendString(string.Format("close {0}", _mciAliases[i]), sb, sb.Capacity, IntPtr.Zero);
+                        if (opened[i, v])
+                        {
+                            NativeMethods.mciSendString(string.Format("close {0}", _mciAliases[i, v]), sb, sb.Capacity, IntPtr.Zero);
+                        }
                     }
                 }
                 for (int c = 0; c < LaughChannelCount; c++)
@@ -476,6 +520,18 @@ namespace MilkFrog
                     {
                         NativeMethods.mciSendString(string.Format("close {0}", _pianoAliases[n]), sb, sb.Capacity, IntPtr.Zero);
                     }
+                }
+            }
+        }
+
+        private void StopAllVoices(int trackIdx, bool[,] opened, StringBuilder sb)
+        {
+            int vc = _voiceCounts[trackIdx];
+            for (int v = 0; v < vc; v++)
+            {
+                if (opened[trackIdx, v])
+                {
+                    NativeMethods.mciSendString(string.Format("stop {0}", _mciAliases[trackIdx, v]), sb, sb.Capacity, IntPtr.Zero);
                 }
             }
         }
