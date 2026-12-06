@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Release</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
+    <ProjectGuid>{8A4F3C21-6E9D-4B5A-9C12-7D3E8F1A2B4C}</ProjectGuid>
+    <OutputType>WinExe</OutputType>
+    <RootNamespace>MilkFrog</RootNamespace>
+    <AssemblyName>MilkFrog</AssemblyName>
+    <TargetFrameworkVersion>v4.6.2</TargetFrameworkVersion>
+    <FileAlignment>512</FileAlignment>
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+    <Deterministic>true</Deterministic>
+    <Prefer32Bit>false</Prefer32Bit>
+    <ApplicationIcon>resources\app.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <DoNotCopyLocalIfInGac>true</DoNotCopyLocalIfInGac>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
+    <PlatformTarget>x64</PlatformTarget>
+    <DebugSymbols>true</DebugSymbols>
+    <DebugType>full</DebugType>
+    <Optimize>false</Optimize>
+    <OutputPath>bin\Debug\</OutputPath>
+    <DefineConstants>DEBUG;TRACE</DefineConstants>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
+    <PlatformTarget>x64</PlatformTarget>
+    <DebugType>none</DebugType>
+    <Optimize>true</Optimize>
+    <OutputPath>bin\Release\</OutputPath>
+    <DefineConstants>TRACE</DefineConstants>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="NativeMethods.cs" />
+    <Compile Include="ResourceLoader.cs" />
+    <Compile Include="JellySpring.cs" />
+    <Compile Include="GifAnimation.cs" />
+    <Compile Include="SoundEffectPlayer.cs" />
+    <Compile Include="AboutForm.cs" />
+    <Compile Include="PetAppContext.cs" />
+    <Compile Include="PetForm.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="App.config" />
+    <None Include="app.manifest" />
+    <None Include="resources\app.ico" />
+    <EmbeddedResource Include="resources\main_body.png" />
+    <EmbeddedResource Include="resources\bg.jpg" />
+    <EmbeddedResource Include="resources\icon.jpg" />
+    <EmbeddedResource Include="resources\laugh.gif" />
+    <EmbeddedResource Include="resources\gua.mp3" />
+    <EmbeddedResource Include="resources\mokugyo.mp3" />
+    <EmbeddedResource Include="resources\ring_1.mp3" />
+    <EmbeddedResource Include="resources\ring_2.mp3" />
+    <EmbeddedResource Include="resources\ring_3.mp3" />
+    <EmbeddedResource Include="resources\ring_4.mp3" />
+    <EmbeddedResource Include="resources\ring_5.mp3" />
+    <EmbeddedResource Include="resources\ring_6.mp3" />
+    <EmbeddedResource Include="resources\ring_7.mp3" />
+    <EmbeddedResource Include="resources\ring_8.mp3" />
+    <EmbeddedResource Include="resources\ring_9.mp3" />
+    <EmbeddedResource Include="resources\ring_10.mp3" />
+    <EmbeddedResource Include="resources\kskbl.mp3" />
+    <EmbeddedResource Include="resources\zdjd.mp3" />
+    <EmbeddedResource Include="resources\ao.mp3" />
+    <EmbeddedResource Include="resources\laugh.mp3" />
+    <EmbeddedResource Include="resources\C4.mp3" />
+    <EmbeddedResource Include="resources\D4.mp3" />
+    <EmbeddedResource Include="resources\E4.mp3" />
+    <EmbeddedResource Include="resources\F4.mp3" />
+    <EmbeddedResource Include="resources\G4.mp3" />
+    <EmbeddedResource Include="resources\A4.mp3" />
+    <EmbeddedResource Include="resources\B4.mp3" />
+    <EmbeddedResource Include="resources\C5.mp3" />
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+</Project>
